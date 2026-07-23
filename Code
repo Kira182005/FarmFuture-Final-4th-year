@@ -1,0 +1,190 @@
+%matplotlib inline
+
+import tensorflow as tf
+import numpy as np
+import matplotlib.pyplot as plt
+import pathlib
+
+from tensorflow.keras.preprocessing.image import ImageDataGenerator
+from tensorflow.keras import layers, models
+from tensorflow.keras.callbacks import EarlyStopping, ModelCheckpoint
+from tensorflow.keras.applications.mobilenet_v2 import MobileNetV2, preprocess_input
+from tensorflow.keras.preprocessing import image
+BATCH_SIZE = 16
+IMG_HEIGHT = 224
+IMG_WIDTH = 224
+EPOCHS = 15
+
+data_dir = pathlib.Path(r"C:\Users\KiranDharshan K\Downloads\Rice-Disease-Classfication\Rice-Disease-Classfication\Dataset")
+train_gen = ImageDataGenerator(
+    preprocessing_function=preprocess_input,
+    validation_split=0.2,
+    rotation_range=40,
+    zoom_range=0.3,
+    horizontal_flip=True,
+    width_shift_range=0.1,
+    height_shift_range=0.1,
+    brightness_range=[0.8, 1.2]
+)
+
+val_gen = ImageDataGenerator(
+    preprocessing_function=preprocess_input,
+    validation_split=0.2
+)
+
+train_data = train_gen.flow_from_directory(
+    data_dir,
+    target_size=(IMG_HEIGHT, IMG_WIDTH),
+    batch_size=BATCH_SIZE,
+    class_mode='sparse',
+    subset='training',
+    color_mode='rgb'
+)
+
+val_data = val_gen.flow_from_directory(
+    data_dir,
+    target_size=(IMG_HEIGHT, IMG_WIDTH),
+    batch_size=BATCH_SIZE,
+    class_mode='sparse',
+    subset='validation',
+    color_mode='rgb'
+)
+
+CLASS_NAMES = list(train_data.class_indices.keys())
+NUM_CLASSES = len(CLASS_NAMES)
+
+print("Classes:", CLASS_NAMES)
+base_model = MobileNetV2(
+    input_shape=(IMG_HEIGHT, IMG_WIDTH, 3),
+    include_top=False,
+    weights='imagenet'
+)
+
+base_model.trainable = False
+
+model = models.Sequential([
+    layers.Input(shape=(IMG_HEIGHT, IMG_WIDTH, 3)),
+    base_model,
+    layers.GlobalAveragePooling2D(),
+    layers.BatchNormalization(),
+    layers.Dense(128, activation='relu'),
+    layers.Dropout(0.3),
+    layers.Dense(NUM_CLASSES, activation='softmax')
+])
+
+model.compile(
+    optimizer='adam',
+    loss='sparse_categorical_crossentropy',
+    metrics=['accuracy']
+)
+
+model.summary()
+early_stop = EarlyStopping(
+    monitor='val_accuracy',
+    patience=3,
+    restore_best_weights=True
+)
+
+checkpoint = ModelCheckpoint(
+    "best_model.keras",
+    monitor='val_accuracy',
+    save_best_only=True
+)
+history = model.fit(
+    train_data,
+    validation_data=val_data,
+    epochs=EPOCHS,
+    callbacks=[early_stop, checkpoint]
+)
+base_model.trainable = True
+for layer in base_model.layers[:100]:
+    layer.trainable = False
+
+model.compile(
+    optimizer=tf.keras.optimizers.Adam(learning_rate=1e-5),
+    loss='sparse_categorical_crossentropy',
+    metrics=['accuracy']
+)
+
+history_fine = model.fit(
+    train_data,
+    validation_data=val_data,
+    epochs=5,
+    callbacks=[early_stop, checkpoint]
+)
+acc = history.history['accuracy'] + history_fine.history['accuracy']
+val_acc = history.history['val_accuracy'] + history_fine.history['val_accuracy']
+loss = history.history['loss'] + history_fine.history['loss']
+val_loss = history.history['val_loss'] + history_fine.history['val_loss']
+
+epochs_range = range(len(acc))
+
+plt.figure(figsize=(12, 5))
+
+plt.subplot(1, 2, 1)
+plt.plot(epochs_range, acc, label='Train Accuracy')
+plt.plot(epochs_range, val_acc, label='Validation Accuracy')
+plt.legend()
+plt.title("Accuracy")
+
+plt.subplot(1, 2, 2)
+plt.plot(epochs_range, loss, label='Train Loss')
+plt.plot(epochs_range, val_loss, label='Validation Loss')
+plt.legend()
+plt.title("Loss")
+
+plt.show()
+model.save("crop_disease_model_final.keras")
+print("Final model saved as crop_disease_model_final.keras")
+def predict_image(img_path, threshold=0.60):
+    img = image.load_img(img_path, target_size=(IMG_HEIGHT, IMG_WIDTH))
+    img_array = image.img_to_array(img)
+    img_array = preprocess_input(img_array)
+    img_array = np.expand_dims(img_array, axis=0)
+
+    prediction = model.predict(img_array)
+
+    predicted_class = np.argmax(prediction)
+    confidence = prediction[0][predicted_class]
+
+    
+    if confidence < threshold:
+        label = "Unknown Data"
+    else:
+        label = CLASS_NAMES[predicted_class]
+
+    print(f"Prediction: {label}")
+    print(f"Highest confidence: {confidence:.2%}")
+
+    # Plot image and probabilities
+    plt.figure(figsize=(10,5))
+
+    plt.subplot(1,2,1)
+    plt.imshow(img)
+    plt.title(f"{label} ({confidence:.2%})")
+    plt.axis("off")
+
+    plt.subplot(1,2,2)
+    plt.bar(CLASS_NAMES, prediction[0])
+    plt.xticks(rotation=45)
+    plt.title("Prediction Probabilities")
+
+    plt.show()
+test_image_path = r"C:\Users\KiranDharshan K\Downloads\Rice-Disease-Classfication\Rice-Disease-Classfication\Dataset\Leaf smut\DSC_0312.JPG"
+predict_image(test_image_path, threshold=0.50)
+import tensorflow as tf
+
+model = tf.keras.models.load_model("crop_disease_model_final.keras", compile=False)
+
+model.save("crop_disease_model_final.h5")
+
+print("Model saved as crop_disease_model_final.h5")
+import tensorflow as tf
+
+# Load your already trained model
+model = tf.keras.models.load_model("crop_disease_model_final.keras", compile=False)
+
+# Save it in TensorFlow SavedModel format
+model.export("crop_disease_saved_model")
+
+print("Model exported successfully!")
